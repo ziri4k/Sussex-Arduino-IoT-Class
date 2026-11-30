@@ -1,0 +1,115 @@
+#include <WiFiS3.h>
+#include <Modulino.h>
+#include "arduino_secrets.h"
+#include <ThingSpeak.h>
+
+char ssid[] = SECRET_SSID;
+char pass[] = SECRET_PASS;
+unsigned long channelID = SECRET_CH_ID;
+const char *writeAPIKey = SECRET_WRITE_APIKEY;
+
+WiFiClient client;
+ModulinoThermo thermo;
+ModulinoMovement movement;
+
+void connectWiFi() {
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.print("Connecting to Wi-Fi: ");
+    Serial.println(ssid);
+    WiFi.begin(ssid, pass);
+    delay(5000);
+  }
+  Serial.println("Connected to Wi-Fi.");
+  Serial.print("IP address: ");
+  Serial.println(WiFi.localIP());
+}
+
+void setup() {
+  Serial.begin(9600);
+  while (!Serial) {
+    // Wait for the Serial Monitor to open.
+  }
+
+  // Initialise the Modulino system, Thermo, and Movement modules.
+  Modulino.begin();
+  if (!thermo.begin()) {
+    Serial.println("Thermo initialisation failed.");
+    Serial.println("Check the Qwiic connection, then reset the board.");
+    while (true) {
+      delay(1000);
+    }
+  }
+  Serial.println("Thermo initialised.");
+
+  if (!movement.begin()) {
+    Serial.println("Movement initialisation failed.");
+    Serial.println("Check the Qwiic connection, then reset the board.");
+    while (true) {
+      delay(1000);
+    }
+  }
+  Serial.println("Movement initialised.");
+
+  // Check communication with the Wi-Fi module.
+  if (WiFi.status() == WL_NO_MODULE) {
+    Serial.println("Communication with the Wi-Fi module failed.");
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  connectWiFi();
+
+  // Use the HTTP client for ThingSpeak uploads.
+  ThingSpeak.begin(client);
+}
+
+void loop() {
+  // Reconnect before sampling if the Wi-Fi connection is lost.
+  if (WiFi.status() != WL_CONNECTED) {
+    connectWiFi();
+  }
+
+  // Read the temperature in degrees Celsius.
+  float temperature = thermo.getTemperature();
+  Serial.print("Temperature: ");
+  Serial.print(temperature, 2);
+  Serial.println(" deg C");
+
+  // Read the relative humidity as a percentage.
+  float humidity = thermo.getHumidity();
+  Serial.print("Relative Humidity: ");
+  Serial.print(humidity, 2);
+  Serial.println(" %");
+
+  // Update the Movement module and read X-axis acceleration in g.
+  float accelX = 0.0;
+  if (movement.update()) {
+    accelX = movement.getX();
+    Serial.print("X-axis Acceleration: ");
+    Serial.print(accelX, 2);
+    Serial.println(" g");
+  } else {
+    Serial.println("Failed to update Movement sensor.");
+  }
+
+  // Prepare all three fields before calling writeFields().
+  ThingSpeak.setField(1, temperature);
+  ThingSpeak.setField(2, humidity);
+  ThingSpeak.setField(3, accelX);
+
+  // Upload all measurements in a single call.
+  int result = ThingSpeak.writeFields(channelID, writeAPIKey);
+  if (result == 200) {
+    Serial.println("All sensor data uploaded successfully.");
+  } else {
+    Serial.print("Upload failed. Return code: ");
+    Serial.println(result);
+  }
+
+  Serial.println("Waiting 20 seconds.");
+  Serial.println();
+
+  // Wait before the next sample and upload.
+  delay(20000);
+}
